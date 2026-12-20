@@ -84,9 +84,17 @@
   #tourcap { font-size: 16px; font-weight: 600; min-height: 1.4em; }
   .tprog { height: 4px; background: rgba(255,255,255,.2); border-radius: 99px; margin-top: 8px; overflow: hidden; }
   .tprog span { display: block; height: 100%; width: 0; background: #c9a77c; }
-  body.capture #panel, body.capture #compass, body.capture #tourbar .row { display: none !important; }
+  body.capture #panel, body.capture #compass, body.capture #presets, body.capture #tourbar .row { display: none !important; }
   #compass { position: fixed; right: 16px; top: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 50%;
     width: 40px; height: 40px; display: grid; place-items: center; font-weight: 700; font-size: 12px; z-index: 4; }
+
+  #presets { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 4; display: flex; gap: 6px;
+    max-width: calc(100% - 24px); padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.10); }
+  #presets button { min-height: 44px; min-width: 44px; padding: 6px 12px; white-space: nowrap; }
+  #presets button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #presets kbd { font: 10px ui-monospace, Menlo, monospace; opacity: .6; margin-right: 4px; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #presets button.on { color: #1c1a17; } }
 
   .lbl { background: rgba(255,253,248,.92); color: #26221e; border: 1px solid #d9cfbf; border-radius: 6px; padding: 1px 6px;
     font-size: 11px; line-height: 1.3; white-space: nowrap; text-align: center; transform: translateY(-4px); }
@@ -103,6 +111,9 @@
   .muted { color: var(--muted); }
 
   @media (max-width: 720px) {
+    #presets { gap: 4px; padding: 4px; }
+    #presets button { padding: 6px 8px; font-size: 12.5px; }
+    #presets kbd { display: none; }
     #panel { width: auto; right: 12px; bottom: auto; max-height: 55vh; }
   }
 </style>
@@ -119,6 +130,13 @@
 <div id="compass" title="Norden">N↑</div>
 <div id="egohint">Klicken zum Umsehen · <b>WASD</b> laufen · <b>←/→</b> drehen · <b>Esc</b> Maus freigeben</div>
 <div id="cross"></div>
+<div id="presets" role="toolbar" aria-label="Kamera-Presets">
+  <button data-preset="overview"><kbd>1</kbd>Übersicht</button>
+  <button data-preset="living"><kbd>2</kbd>Wohnen/Küche</button>
+  <button data-preset="room"><kbd>3</kbd>Zimmer</button>
+  <button data-preset="bath"><kbd>4</kbd>Bad</button>
+  <button data-preset="balcony"><kbd>5</kbd>Balkon</button>
+</div>
 <div id="tourbar">
   <div id="tourcap"></div>
   <div class="tprog"><span id="tourprog"></span></div>
@@ -1471,6 +1489,7 @@ function setView(v) {
   // Innen: tiefe Nachmittagssonne von Westen durch Balkon und Fenster; Plan: hohe Sonne
   if (ceiling.visible) sun.position.set(CENTER.x - 9, 5.2, CENTER.z + 2.5); else sun.position.set(-3, 14, 3);
   sun.intensity = ceiling.visible ? 2.6 : 1.6;
+  $('presets').style.display = v === 'ego' || v === 'tour' ? 'none' : 'flex';
   $('egohint').style.display = v === 'ego' ? 'block' : 'none';
   $('cross').style.display = v === 'ego' ? 'block' : 'none';
   $('tourbar').style.display = v === 'tour' ? 'block' : 'none';
@@ -1554,6 +1573,30 @@ renderer.domElement.addEventListener('wheel', ev => {
   if (ev.shiftKey && selected && state.view !== 'ego') { ev.preventDefault(); rotateSel(ev.deltaY > 0 ? 15 : -15); }
 }, { passive: false });
 
+// Kamera-Presets (Orbit): Position + Blickziel, aus den Raum-Rechtecken in ROOMS abgeleitet
+const PRESETS = {
+  overview: { pos: [4.3, 11.5, 15.5], target: [4.27, 0, 4.95] },  // wie Startansicht (CENTER)
+  living:   { pos: [5.2, 8.5, 8.8],   target: [5.2, 0.4, 2.8] },  // Wohnen/Essen/Küche, Mitte 5.2 / 2.8
+  room:     { pos: [2.3, 7.5, 12.2],  target: [2.3, 0.4, 7.6] },  // Zimmer, Mitte 2.3 / 7.6
+  bath:     { pos: [5.3, 7.5, 12.2],  target: [5.3, 0.4, 7.6] },  // Bad/WC, Mitte 5.3 / 7.6
+  balcony:  { pos: [-2.8, 5.2, 3.3],  target: [1.1, 0.4, 3.3] },  // Balkon von Westen, Mitte 1.1 / 3.3
+};
+const PRESET_KEYS = ['overview', 'living', 'room', 'bath', 'balcony'];
+function markPreset(k) {
+  document.querySelectorAll('#presets button').forEach(b => b.classList.toggle('on', b.dataset.preset === k));
+}
+function applyPreset(k) {
+  const pr = PRESETS[k]; if (!pr) return;
+  if (state.view !== 'orbit') setView('orbit');
+  persp.position.set(...pr.pos);
+  orbit.target.set(...pr.target);
+  orbit.update();
+  markPreset(k);
+}
+// 'start' feuert nur bei Nutzerinteraktion (Maus/Touch/Rad), nicht bei applyPreset
+orbit.addEventListener('start', () => markPreset(null));
+document.querySelectorAll('#presets button').forEach(b => b.onclick = () => applyPreset(b.dataset.preset));
+
 // Tastatur
 const keys = {};
 addEventListener('keydown', ev => {
@@ -1566,6 +1609,9 @@ addEventListener('keydown', ev => {
     return;
   }
   if (state.view === 'ego') return;
+  const tg = ev.target;
+  if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && /^(Digit|Numpad)[1-5]$/.test(ev.code) &&
+      !(tg.isContentEditable || /^(TEXTAREA|SELECT)$/.test(tg.tagName))) applyPreset(PRESET_KEYS[+ev.code.slice(-1) - 1]);
   if (ev.code === 'KeyR') rotateSel(90);
   if (ev.code === 'KeyQ') rotateSel(-15);
   if (ev.code === 'KeyE') rotateSel(15);
